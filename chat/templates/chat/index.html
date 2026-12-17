@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Чат поддержки — ТехноКот AI</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f0f2f5; display: flex; justify-content: center; padding: 30px; }
+        .chat-box { width: 480px; background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); overflow: hidden; display: flex; flex-direction: column; height: 600px; }
+        .header { background: #2b5278; color: white; padding: 16px; font-weight: bold; font-size: 18px; }
+        .messages { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+        .msg { max-width: 80%; padding: 10px 14px; border-radius: 10px; line-height: 1.4; font-size: 14px; }
+        .user { align-self: flex-end; background: #0088cc; color: white; }
+        .bot { align-self: flex-start; background: #e9ecef; color: #222; }
+        .source { font-size: 11px; color: #666; margin-top: 5px; font-style: italic; }
+        .input-area { display: flex; border-top: 1px solid #ddd; padding: 10px; background: #fff; }
+        input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 6px; outline: none; font-size: 14px; }
+        button { margin-left: 8px; padding: 10px 18px; background: #2b5278; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        button:hover { background: #1e3b57; }
+    </style>
+</head>
+<body>
+<div class="chat-box">
+    <div class="header">🐱 ТехноКот — AI-консультант (RAG)</div>
+    <div class="messages" id="messages">
+        <div class="msg bot">Здравствуйте! Я виртуальный помощник магазина «ТехноКот». Спросите меня о доставке, возврате или промокодах!</div>
+    </div>
+    <div class="input-area">
+        <input type="text" id="userInput" placeholder="Введите ваш вопрос..." onkeypress="if(event.key==='Enter') sendMessage()">
+        <button onclick="sendMessage()">Отправить</button>
+    </div>
+</div>
+<script>
+async function sendMessage() {
+    const input = document.getElementById('userInput');
+    const text = input.value.trim();
+    if (!text) return;
+
+    addMessage(text, 'user');
+    input.value = '';
+    const loadingId = addMessage('Печатает...', 'bot');
+
+    const response = await fetch('/chat/', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({message: text})
+    });
+    const data = await response.json();
+    document.getElementById(loadingId).remove();
+    addMessage(data.reply, 'bot', data.source);
+}
+
+function addMessage(text, sender, source = '') {
+    const box = document.getElementById('messages');
+    const div = document.createElement('div');
+    const id = 'msg-' + Date.now();
+    div.id = id;
+    div.className = 'msg ' + sender;
+    div.innerText = text;
+    if (source) {
+        const src = document.createElement('div');
+        src.className = 'source';
+        src.innerText = '📄 Источник: ' + source;
+        div.appendChild(src);
+    }
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+    return id;
+}
+</script>
+</body>

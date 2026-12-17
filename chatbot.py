@@ -3,8 +3,9 @@ import json
 import ssl
 import uuid
 import os
+from rag_search import find_relevant_docs  # Подключаем наш поисковик!
 
-# Читаем ключ из файла .env без сторонних библиотек
+# 1. Читаем ключ из .env
 AUTH_KEY = ""
 if os.path.exists(".env"):
     with open(".env", "r", encoding="utf-8") as f:
@@ -14,10 +15,6 @@ if os.path.exists(".env"):
 
 if not AUTH_KEY:
     raise ValueError("Не найден GIGACHAT_AUTH_KEY в файле .env!")
-
-# 1. Читаем нашу закрытую базу знаний из файла
-with open("knowledge.txt", "r", encoding="utf-8") as f:
-    knowledge_base = f.read()
 
 ctx = ssl.create_default_context()
 ctx.check_hostname = False
@@ -40,28 +37,17 @@ with urllib.request.urlopen(auth_req, context=ctx) as res:
 chat_host = "gigachat.devices." + "sberbank.ru"
 chat_url = f"https://{chat_host}/api/v1/chat/completions"
 
-# 3. Зашиваем базу знаний и жесткие правила в системный промпт
-system_prompt = f"""
+# Базовая инструкция без привязки к конкретному документу
+base_system_prompt = """
 Ты — строгий консультант интернет-магазина «ТехноКот».
-Отвечай ИСКЛЮЧИТЕЛЬНО на основе блока «База знаний».
-
-Алгоритм ответа:
-1. Сначала проверь, не попадает ли товар или город клиента под ИСКЛЮЧЕНИЯ и ограничения в базе знаний.
-2. Если клиент хочет вернуть наушники или умные часы, но не написал, вскрыта ли заводская упаковка — ОБЯЗАТЕЛЬНО предупреди, что возврат возможен только при невскрытой упаковке, и уточни этот момент.
-3. Доставка осуществляется строго по территории РФ (города других стран, включая Минск, Астану, Нью-Йорк и др., не обслуживаются).
-4. Если ответа нет в базе знаний, скажи: «К сожалению, у меня нет этой информации, я передам вопрос оператору».
-
-База знаний:
----
-{knowledge_base}
----
+Отвечай на вопрос клиента ИСКЛЮЧИТЕЛЬНО на основе переданного ниже фрагмента базы знаний.
+Если в переданном фрагменте нет ответа на вопрос, вежливо скажи: «К сожалению, у меня нет этой информации, я передам вопрос оператору».
+Ничего не придумывай от себя.
 """
 
-messages = [
-    {"role": "system", "content": system_prompt}
-]
+messages = [{"role": "system", "content": base_system_prompt}]
 
-print("Консультант «ТехноКот» запущен! Напишите 'выход', чтобы закончить.\n")
+print("RAG-консультант «ТехноКот» запущен! Напишите 'выход', чтобы закончить.\n")
 
 while True:
     user_input = input("Клиент: ")
@@ -70,12 +56,31 @@ while True:
         print("Консультант: Всего доброго!")
         break
 
-    messages.append({"role": "user", "content": user_input})
+    # 3. RETRIEVAL (Поиск): ищем самый подходящий документ под вопрос клиента
+    found_docs = find_relevant_docs(user_input, docs_folder="docs", top_k=1)
+    score, source_file, context_text = found_docs[0]
+
+    # Если совпадений слов вообще нет (score == 0), не подсовываем случайный документ
+    if score < 2:
+        context_text = "Подходящих документов в базе знаний не найдено."
+        source_file = "не найден"
+
+    # 4. AUGMENTATION (Обогащение): склеиваем вопрос клиента с найденным документом
+    augmented_user_message = f"""
+Найденный документ из базы знаний (источник: {source_file}):
+---
+{context_text}
+---
+
+Вопрос клиента: {user_input}
+"""
+    # В историю сохраняем обогащенный запрос (или можно сохранять чистый вопрос, а обогащать только текущий)
+    current_messages = messages + [{"role": "user", "content": augmented_user_message}]
 
     payload = {
-        "model": "GigaChat",
-        "messages": messages,
-        "temperature": 0.1  # Снижаем "фантазию" модели, чтобы отвечала максимально точно по тексту
+        "model": "GigaChat-Pro",
+        "messages": current_messages,
+        "temperature": 0.0
     }
     chat_headers = {
         "Content-Type": "application/json",
@@ -93,5 +98,9 @@ while True:
         result = json.loads(res.read().decode("utf-8"))
         bot_reply = result["choices"][0]["message"]["content"]
 
-    print(f"Консультант: {bot_reply}\n")
+    print(f"Консультант: {bot_reply}")
+    print(f"[Отладка RAG: использован файл '{source_file}', совпадений: {score}]\n")
+
+    # В чистую историю диалога сохраняем сам вопрос и ответ
+    messages.append({"role": "user", "content": user_input})
     messages.append({"role": "assistant", "content": bot_reply})
